@@ -1,0 +1,41 @@
+name: Keep database awake
+
+# Supabase pauses free projects after a week without activity. This job
+# makes a real database query every 3 days so that never happens.
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Query the database
+        # Both values are public: the publishable key already ships in the
+        # site's browser code and can only do what row-level security allows.
+        # A repo secret with the same name overrides them.
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://fydohyracouowmrkkodi.supabase.co' }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_bDnsHXoKjXhnR_V2vsgvAQ_tNt22WPE' }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "::error::SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY is missing"
+            exit 1
+          fi
+          # Row-level security returns no rows to an anonymous caller,
+          # but the query still runs on the database and counts as activity.
+          for attempt in 1 2 3; do
+            status=$(curl -sS -o body.txt -w "%{http_code}" \
+              "$SUPABASE_URL/rest/v1/questions?select=id&limit=1" \
+              -H "apikey: $SUPABASE_PUBLISHABLE_KEY" || echo 000)
+            echo "Attempt $attempt: HTTP $status"
+            if [ "$status" = "200" ]; then exit 0; fi
+            sleep 20
+          done
+          cat body.txt || true
+          echo "::error::Database did not answer. If the project is paused, press Restore in the Supabase dashboard."
+          exit 1
