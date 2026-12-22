@@ -339,3 +339,15 @@ export const feedbackDigests = pgTable("feedback_digests", {
   digest: jsonb("digest").notNull(),
   createdAt: createdAt(),
 }).enableRLS();
+
+/**
+ * One row per keep-awake run. Supabase pauses free projects that look idle,
+ * and an anonymous read that row-level security filters to nothing did not
+ * count as activity. A scheduled job calls public.heartbeat(), which writes
+ * here, so the database sees a real write. Nobody reads this table from the
+ * app: RLS is on with no policies, and only the function can write.
+ */
+export const heartbeats = pgTable("heartbeats", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  createdAt: createdAt(),
+}).enableRLS();
