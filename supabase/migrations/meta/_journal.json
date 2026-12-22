@@ -78,6 +78,13 @@
       "when": 1795435469632,
       "tag": "0010_level_choice",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797950562755,
+      "tag": "0011_keep_awake_heartbeat",
+      "breakpoints": true
     }
   ]
 }

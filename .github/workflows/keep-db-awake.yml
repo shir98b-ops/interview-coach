@@ -1,10 +1,12 @@
 name: Keep database awake
 
-# Supabase pauses free projects after a week without activity. This job
-# makes a real database query every 3 days so that never happens.
+# Supabase pauses free projects that look idle. In December 2026 an anonymous
+# read every 3 days did not stop that: row-level security returned no rows,
+# and the project paused anyway. So this job now runs daily and calls
+# public.heartbeat() (migration 0011), which writes a row to the database.
 on:
   schedule:
-    - cron: "17 6 */3 * *"
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions: {}
@@ -14,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Query the database
+      - name: Write a heartbeat row
         # Both values are public: the publishable key already ships in the
         # site's browser code and can only do what row-level security allows.
         # A repo secret with the same name overrides them.
@@ -22,20 +24,23 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://fydohyracouowmrkkodi.supabase.co' }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_bDnsHXoKjXhnR_V2vsgvAQ_tNt22WPE' }}
         run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
-            echo "::error::SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY is missing"
-            exit 1
-          fi
-          # Row-level security returns no rows to an anonymous caller,
-          # but the query still runs on the database and counts as activity.
           for attempt in 1 2 3; do
-            status=$(curl -sS -o body.txt -w "%{http_code}" \
-              "$SUPABASE_URL/rest/v1/questions?select=id&limit=1" \
-              -H "apikey: $SUPABASE_PUBLISHABLE_KEY" || echo 000)
-            echo "Attempt $attempt: HTTP $status"
+            status=$(curl -sS -o body.txt -w "%{http_code}" -X POST \
+              "$SUPABASE_URL/rest/v1/rpc/heartbeat" \
+              -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+              -H "Content-Type: application/json" -d '{}' || true)
+            echo "Attempt $attempt: HTTP $status, rows kept: $(head -c 100 body.txt 2>/dev/null)"
             if [ "$status" = "200" ]; then exit 0; fi
+            # 404 means migration 0011 has not run yet: fall back to a read so
+            # the job still does what it did before.
+            if [ "$status" = "404" ]; then
+              curl -sS -f -o /dev/null "$SUPABASE_URL/rest/v1/questions?select=id&limit=1" \
+                -H "apikey: $SUPABASE_PUBLISHABLE_KEY" && {
+                  echo "::warning::heartbeat() is missing. Run supabase/migrations/0011_keep_awake_heartbeat.sql in the Supabase SQL editor."
+                  exit 0
+                }
+            fi
             sleep 20
           done
-          cat body.txt || true
-          echo "::error::Database did not answer. If the project is paused, press Restore in the Supabase dashboard."
+          echo "::error::Database did not answer. The project is probably paused: press Restore project in the Supabase dashboard."
           exit 1
